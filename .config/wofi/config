@@ -1,0 +1,14 @@
+width=560
+height=420
+location=center
+show=drun
+prompt=
+insensitive=true
+allow_images=true
+image_size=22
+no_actions=true
+gtk_dark=true
+matching=fuzzy
+hide_scroll=true
+term=kitty
+key_expand=Tab

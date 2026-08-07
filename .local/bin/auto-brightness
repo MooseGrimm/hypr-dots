@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# auto-brightness — scale monitor brightness by how high the sun actually is.
+#
+# Computes solar elevation from latitude/longitude and the current time using
+# the NOAA solar position algorithm, then maps that angle to a brightness
+# factor. No location daemon, no network, no root — just arithmetic, so it
+# keeps working offline and tracks the seasons on its own.
+#
+# Driven by kscreen-doctor, so it works on Plasma Wayland with no extra daemon.
+# Run periodically by the monitor-brightness.timer systemd user unit.
+#
+# Tune the tables below; the logic needs no edits.
+
+set -uo pipefail
+
+# ---------------------------------------------------------------------------
+# Location. SET THESE — the defaults below are a placeholder, not your city.
+# Latitude is what matters most; longitude only shifts the solar clock.
+# Negative longitude is west.
+# ---------------------------------------------------------------------------
+LAT=40.71
+LON=-74.01
+
+# ---------------------------------------------------------------------------
+# Sun altitude (degrees above horizon) : brightness factor, ascending.
+# 1.00 = full daytime brightness, 0.00 = the night floor (MIN_PCT below).
+# Values between anchors interpolate linearly; outside the ends they clamp.
+#
+#   +15  sun well up, full daylight
+#     0  sunset / sunrise, sun on the horizon
+#    -6  civil twilight ends — the point it genuinely reads as dark
+#   -12  nautical twilight; full night from here down
+# ---------------------------------------------------------------------------
+SOLAR_ANCHORS="-12:0.00 -6:0.12 0:0.45 15:1.00"
+
+# ---------------------------------------------------------------------------
+# Per-output ranges: NAME:MIN_PCT:MAX_PCT:MIN_NITS:MAX_NITS
+#
+# MIN_PCT is the true night floor and is actually reached, since the factor
+# hits 0.00 below -12 degrees. The nits pair is the SDR brightness mapping and
+# applies only while an output has HDR enabled; use "-" for outputs without it.
+# An output listed but not currently connected is skipped, so unplugging is safe.
+#
+# To stop managing a monitor, delete or comment out its line.
+# ---------------------------------------------------------------------------
+OUTPUTS=(
+    "DP-1:20:90:100:240"
+    "DP-2:20:75:-:-"
+)
+
+command -v kscreen-doctor >/dev/null 2>&1 || { echo "kscreen-doctor not found" >&2; exit 1; }
+
+state=$(kscreen-doctor -o 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
+[ -n "$state" ] || { echo "no output from kscreen-doctor (no session?)" >&2; exit 1; }
+
+# --- solar elevation, NOAA algorithm -----------------------------------------
+elevation=$(awk -v ts="$(date +%s)" -v lat="$LAT" -v lon="$LON" 'BEGIN {
+    PI = 3.14159265358979; d2r = PI/180; r2d = 180/PI
+
+    jd = ts/86400.0 + 2440587.5
+    T  = (jd - 2451545.0)/36525.0
+
+    L0 = 280.46646 + T*(36000.76983 + T*0.0003032)
+    L0 = L0 - 360*int(L0/360); if (L0 < 0) L0 += 360
+    M  = 357.52911 + T*(35999.05029 - 0.0001537*T)
+    e  = 0.016708634 - T*(0.000042037 + 0.0000001267*T)
+    Mr = M*d2r
+
+    C = sin(Mr)*(1.914602 - T*(0.004817 + 0.000014*T)) \
+      + sin(2*Mr)*(0.019993 - 0.000101*T) \
+      + sin(3*Mr)*0.000289
+
+    omega  = 125.04 - 1934.136*T
+    lambda = (L0 + C) - 0.00569 - 0.00478*sin(omega*d2r)
+
+    sec  = 21.448 - T*(46.815 + T*(0.00059 - T*0.001813))
+    eps0 = 23 + (26 + sec/60)/60
+    eps  = eps0 + 0.00256*cos(omega*d2r)
+
+    sinDecl = sin(eps*d2r)*sin(lambda*d2r)
+    decl    = atan2(sinDecl, sqrt(1 - sinDecl*sinDecl))          # asin
+
+    y = sin(eps*d2r/2)/cos(eps*d2r/2); y = y*y                    # tan^2(eps/2)
+    eq = y*sin(2*L0*d2r) - 2*e*sin(Mr) + 4*e*y*sin(Mr)*cos(2*L0*d2r) \
+       - 0.5*y*y*sin(4*L0*d2r) - 1.25*e*e*sin(2*Mr)
+    eqTime = 4*eq*r2d                                             # minutes
+
+    minUTC = ts/60.0 - 1440*int(ts/86400.0)
+    tst = minUTC + eqTime + 4*lon
+    tst = tst - 1440*int(tst/1440); if (tst < 0) tst += 1440
+    ha  = tst/4 - 180
+
+    latr = lat*d2r
+    cosZ = sin(latr)*sin(decl) + cos(latr)*cos(decl)*cos(ha*d2r)
+    if (cosZ > 1) cosZ = 1; if (cosZ < -1) cosZ = -1
+    zen = atan2(sqrt(1 - cosZ*cosZ), cosZ)                        # acos
+
+    printf "%.2f", 90 - zen*r2d
+}')
+
+factor=$(awk -v x="$elevation" -v a="$SOLAR_ANCHORS" 'BEGIN {
+    n = split(a, arr, " ")
+    for (i = 1; i <= n; i++) { split(arr[i], kv, ":"); t[i] = kv[1] + 0; f[i] = kv[2] + 0 }
+    if (x <= t[1]) { printf "%.4f", f[1]; exit }
+    for (i = 1; i < n; i++) {
+        if (x >= t[i] && x <= t[i+1]) {
+            span = t[i+1] - t[i]
+            if (span == 0) { printf "%.4f", f[i]; exit }
+            r = (x - t[i]) / span
+            printf "%.4f", f[i] + r * (f[i+1] - f[i]); exit
+        }
+    }
+    printf "%.4f", f[n]
+}')
+
+scale() { awk -v f="$factor" -v lo="$1" -v hi="$2" 'BEGIN { printf "%d", lo + f * (hi - lo) }'; }
+
+args=()
+summary=""
+
+for spec in "${OUTPUTS[@]}"; do
+    IFS=: read -r name pmin pmax nmin nmax <<< "$spec"
+
+    block=$(printf '%s\n' "$state" | awk -v n=" $name " '
+        $0 ~ /^Output:/ { inblock = (index($0" ", n) > 0) }
+        inblock { print }')
+    [ -n "$block" ] || continue
+    printf '%s\n' "$block" | grep -q '^[[:space:]]*enabled' || continue
+
+    pct=$(scale "$pmin" "$pmax")
+    args+=("output.$name.brightness.$pct")
+    summary+=" $name=${pct}%"
+
+    if [ "$nmin" != "-" ] && printf '%s\n' "$block" | grep -qE '^[[:space:]]*HDR:[[:space:]]*enabled'; then
+        nits=$(scale "$nmin" "$nmax")
+        args+=("output.$name.sdr-brightness.$nits")
+        summary+="/${nits}nits"
+    fi
+done
+
+[ ${#args[@]} -gt 0 ] || { echo "no managed outputs connected" >&2; exit 0; }
+
+kscreen-doctor "${args[@]}" >/dev/null 2>&1 || { echo "kscreen-doctor failed: ${args[*]}" >&2; exit 1; }
+
+echo "$(date +%H:%M) sun=${elevation}deg factor=${factor}${summary}"

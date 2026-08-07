@@ -1,0 +1,27 @@
+# Deny everything, then allow back only what is explicitly listed.
+# A config added later stays untracked until it is named here, so nothing
+# from ~/.config can wander into a commit by accident.
+*
+
+# Re-enter the directories so git will descend into them at all.
+# A negation for a file inside an excluded directory never gets evaluated,
+# because git does not look inside a directory it has already excluded.
+!.config/
+!.config/**/
+!.local/
+!.local/**/
+
+# Tracked config
+!.config/hypr/**
+!.config/waybar/**
+!.config/kitty/**
+!.config/mako/**
+!.config/wofi/**
+!.local/bin/**
+
+# Repo's own files
+!install.sh
+!.gitignore
+!README.md
+
+*.bak

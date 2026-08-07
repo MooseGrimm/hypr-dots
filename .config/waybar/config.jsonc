@@ -1,0 +1,129 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 30,
+  "spacing": 12,
+  "modules-left": [
+    "hyprland/workspaces",
+    "hyprland/submap"
+  ],
+  "modules-center": [
+    "hyprland/window"
+  ],
+  "modules-right": [
+    "pulseaudio",
+    "cpu",
+    "temperature",
+    "memory",
+    "disk",
+    "network",
+    "clock",
+    "tray"
+  ],
+  "hyprland/workspaces": {
+    "format": "{icon} <span color='#5a5a5a'>{windows}</span>",
+    "on-click": "activate",
+    "format-window-separator": " ",
+    "window-rewrite-default": "",
+    "window-rewrite": {
+      "class<kitty>": "",
+      "class<zen.*>": "",
+      "class<firefox.*>": "",
+      "class<.*[Cc]hrom.*>": "",
+      "class<md.Obsidian>": "",
+      "class<[Dd]iscord|vesktop|[Ww]ebCord>": "",
+      "class<[Cc]ode|codium>": "",
+      "class<.*[Ss]potify.*>": "",
+      "class<thunar|nautilus|nemo|dolphin>": "",
+      "class<mpv|vlc>": "",
+      "class<steam.*>": "",
+      "class<.*[Ss]lack.*>": "",
+      "class<org.keepassxc.*|.*[Bb]itwarden.*>": "",
+      "class<.*pavucontrol.*>": ""
+    },
+    "format-icons": {
+      "1": "MAIN",
+      "2": "BUILD",
+      "3": "CLASS",
+      "4": "SCRATCH",
+      "5": "MEDIA",
+      "6": "COMMS",
+      "7": "DOCS",
+      "8": "LOGS",
+      "9": "DUMP"
+    },
+    "persistent-workspaces": {
+      "DP-1": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "DP-2": [
+        6,
+        7,
+        8,
+        9
+      ]
+    }
+  },
+  "hyprland/window": {
+    "max-length": 60,
+    "separate-outputs": true
+  },
+  "cpu": {
+    "format": "cpu {usage}%",
+    "interval": 5
+  },
+  "memory": {
+    "format": "mem {used:0.1f}G",
+    "tooltip-format": "{used:0.1f}G / {total:0.1f}G  ({percentage}%)",
+    // states add .warning/.critical CSS classes at these percentages
+    "states": {
+      "warning": 70,
+      "critical": 88
+    },
+    "interval": 5
+  },
+  "temperature": {
+    // hwmonN numbering shuffles across reboots; the PCI path does not.
+    // 0000:00:18.3 = k10temp, temp1_input = Tctl (the die sensor AMD reports)
+    "hwmon-path-abs": "/sys/devices/pci0000:00/0000:00:18.3/hwmon",
+    "input-filename": "temp1_input",
+    "format": "{temperatureC}°C",
+    // The temperature module ignores "states" (verified: 43C with critical at
+    // 38 stayed grey), so it gets one alarm tier, not two. Tctl on a 5600X
+    // idles ~40C and works in the 70s; 80 means the cooling is losing.
+    "critical-threshold": 80,
+    "interval": 5
+  },
+  "disk": {
+    "path": "/",
+    "format": "disk {percentage_used}%",
+    "tooltip-format": "{used} used of {total} on {path}",
+    "states": {
+      "warning": 80,
+      "critical": 92
+    },
+    "interval": 60
+  },
+  "network": {
+    "format-wifi": "{essid}",
+    "format-ethernet": "eth",
+    "format-disconnected": "offline",
+    "tooltip-format": "{ipaddr}"
+  },
+  "pulseaudio": {
+    "format": "vol {volume}%",
+    "format-muted": "muted",
+    "on-click": "pavucontrol"
+  },
+  "clock": {
+    "format": "{:%a %d %b  %H:%M}",
+    "tooltip-format": "<tt>{calendar}</tt>"
+  },
+  "tray": {
+    "spacing": 10
+  }
+}
